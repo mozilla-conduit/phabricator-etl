@@ -11,14 +11,18 @@ import pytest
 
 from phabricator_etl.transforms import (
     PhabricatorEdgeConstant,
+    ai_change_status,
+    compact_ai_change_request_value,
     convert_value_to_string,
     decode_name_transaction_value,
     is_membership_edge_transaction,
     latest_approved_date,
     latest_landed_date,
+    parse_ai_change,
     parse_edge_member_phids,
     parse_repository_details,
     should_include_diff,
+    transform_ai_change_dict,
     transform_changeset_dict,
     transform_comment_dict,
     transform_project_transaction_dict,
@@ -595,3 +599,127 @@ def test_parse_repository_details_raises_on_malformed_json():
     target_repo = SimpleNamespace(details="not-json")
     with pytest.raises(json.JSONDecodeError):
         parse_repository_details(target_repo)
+
+
+def make_ai_change(**overrides) -> dict:
+    """Return an AI change as Phabricator stores it in `mozilla.ai-change`."""
+    ai_change = {
+        "kind": "merge-conflict",
+        "changeDiffID": 200,
+        "changeDiffPHID": "PHID-DIFF-change",
+        "baseDiffID": 100,
+        "summary": "Kept both changes.",
+        "confidence": "high",
+        "details": "diff --git a/file b/file",
+        "requesterPHID": "PHID-USER-lando",
+        "requestEpoch": 1700000000,
+        "approverPHID": None,
+        "approvalEpoch": None,
+    }
+    ai_change.update(overrides)
+    return ai_change
+
+
+def test_parse_ai_change_reads_property():
+    ai_change = make_ai_change()
+    properties = json.dumps({"other": 1, "mozilla.ai-change": ai_change})
+
+    assert parse_ai_change(properties) == ai_change, (
+        "`parse_ai_change` should return the `mozilla.ai-change` property."
+    )
+    assert parse_ai_change(properties.encode("utf-8")) == ai_change, (
+        "`parse_ai_change` should accept `properties` as bytes."
+    )
+
+
+@pytest.mark.parametrize(
+    "properties",
+    [None, "", "[]", "not json", json.dumps({"other": 1})],
+)
+def test_parse_ai_change_without_property_returns_empty(properties):
+    assert parse_ai_change(properties) == {}, (
+        "`parse_ai_change` should return `{}` without an AI change."
+    )
+
+
+@pytest.mark.parametrize(
+    "ai_change,active_diff_phid,expected",
+    [
+        ({}, b"PHID-DIFF-change", "none"),
+        (make_ai_change(), b"PHID-DIFF-newer", "lapsed"),
+        (make_ai_change(approverPHID="PHID-USER-a"), b"PHID-DIFF-newer", "lapsed"),
+        (make_ai_change(), b"PHID-DIFF-change", "pending"),
+        (make_ai_change(), "PHID-DIFF-change", "pending"),
+        (make_ai_change(approverPHID="PHID-USER-a"), b"PHID-DIFF-change", "approved"),
+    ],
+)
+def test_ai_change_status(ai_change, active_diff_phid, expected):
+    assert ai_change_status(ai_change, active_diff_phid) == expected, (
+        f"`ai_change_status` should be `{expected}`, matching Phabricator."
+    )
+
+
+def test_transform_ai_change_dict_for_approved_change():
+    ai_change = make_ai_change(
+        approverPHID="PHID-USER-approver", approvalEpoch=1700003600
+    )
+
+    result = transform_ai_change_dict(
+        ai_change,
+        b"PHID-DIFF-change",
+        requester_username="lando",
+        approver_username="approver",
+        approver_email="approver@example.com",
+    )
+
+    assert result == {
+        "ai_change_status": "approved",
+        "ai_change_kind": "merge-conflict",
+        "ai_change_confidence": "high",
+        "ai_change_diff_id": 200,
+        "ai_change_base_diff_id": 100,
+        "ai_change_requester_username": "lando",
+        "ai_change_date_requested": 1700000000,
+        "ai_change_approver_username": "approver",
+        "ai_change_approver_email": "approver@example.com",
+        "ai_change_date_approved": 1700003600,
+    }, "`transform_ai_change_dict` should build every AI change column."
+
+
+def test_transform_ai_change_dict_without_change():
+    result = transform_ai_change_dict({}, b"PHID-DIFF-1", None, None, None)
+
+    assert result["ai_change_status"] == "none", (
+        "A revision without an AI change should have status `none`."
+    )
+    assert all(
+        value is None for key, value in result.items() if key != "ai_change_status"
+    ), "A revision without an AI change should have no other AI change values."
+
+
+def test_compact_ai_change_request_value_drops_free_text():
+    value = json.dumps(
+        {
+            "kind": "merge-conflict",
+            "changeDiffID": 200,
+            "changeDiffPHID": "PHID-DIFF-change",
+            "baseDiffID": None,
+            "summary": "Kept both changes.",
+            "confidence": "medium",
+            "details": "diff --git a/file b/file",
+        }
+    )
+
+    assert json.loads(compact_ai_change_request_value(value)) == {
+        "kind": "merge-conflict",
+        "changeDiffID": 200,
+        "baseDiffID": None,
+        "confidence": "medium",
+    }, "`compact_ai_change_request_value` should keep only the structured keys."
+
+
+@pytest.mark.parametrize("value", [None, "", "not json", "null", "[]"])
+def test_compact_ai_change_request_value_invalid_returns_empty(value):
+    assert compact_ai_change_request_value(value) == "", (
+        '`compact_ai_change_request_value` should return `""` for a non-object value.'
+    )

@@ -31,13 +31,16 @@ from sqlalchemy.orm import Session
 
 from phabricator_etl.transforms import (
     PhabricatorEdgeConstant,
+    compact_ai_change_request_value,
     decode_name_transaction_value,
     is_membership_edge_transaction,
     latest_approved_date,
     latest_landed_date,
+    parse_ai_change,
     parse_edge_member_phids,
     parse_repository_details,
     should_include_diff,
+    transform_ai_change_dict,
     transform_changeset_dict,
     transform_comment_dict,
     transform_project_transaction_dict,
@@ -60,6 +63,9 @@ STATE_CHANGE_TYPES = [
     "differential.revision.status",
     "differential.revision.void",
     "differential.revision.wrong",
+    # AI change approval requests from Lando, and their approvals.
+    "mozilla.ai-change.request",
+    "mozilla.ai-change.approve",
 ]
 
 # Project transaction types tracked in the project transactions table:
@@ -532,6 +538,13 @@ def get_transactions(revision: Any, sessions: Sessions) -> list[dict]:
             author_username=get_user_name(transaction.authorPHID, sessions),
         )
 
+        # An AI change request's free-text fields can hold a diff, so keep
+        # only its structured keys.
+        if transaction.transactionType == "mozilla.ai-change.request":
+            transaction_obj["new_value"] = compact_ai_change_request_value(
+                transaction.newValue
+            )
+
         # Reviewer-change transactions store a JSON PHID->status map rather
         # than a scalar, so resolve the PHIDs to names for readability. This
         # is what surfaces review requests to rotation (project) groups.
@@ -678,6 +691,33 @@ def get_project_transactions(sessions: Sessions) -> list[dict]:
     return transactions
 
 
+def get_ai_change_columns(revision: Any, sessions: Sessions) -> dict[str, Any]:
+    """Return the AI change columns for a revision, from its `properties`."""
+    ai_change = parse_ai_change(revision.properties)
+    requester_phid = ai_change.get("requesterPHID")
+    approver_phid = ai_change.get("approverPHID")
+
+    return transform_ai_change_dict(
+        ai_change,
+        revision.activeDiffPHID,
+        requester_username=(
+            get_user_name(requester_phid.encode("utf-8"), sessions)
+            if requester_phid
+            else None
+        ),
+        approver_username=(
+            get_user_name(approver_phid.encode("utf-8"), sessions)
+            if approver_phid
+            else None
+        ),
+        approver_email=(
+            get_user_email(approver_phid.encode("utf-8"), sessions)
+            if approver_phid
+            else None
+        ),
+    )
+
+
 def get_revision(
     revision: Any,
     bug_id: int | None,
@@ -711,6 +751,7 @@ def get_revision(
             revision, bug_id, all_revisions, bug_id_query, sessions
         ),
         "project_tags": get_revision_projects(revision, sessions, projects_query),
+        **get_ai_change_columns(revision, sessions),
     }
 
 
