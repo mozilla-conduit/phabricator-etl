@@ -266,3 +266,102 @@ def transform_project_transaction_dict(
         "old_value": old_value,
         "new_value": new_value,
     }
+
+
+# The revision property holding a revision's latest AI change request and approval.
+AI_CHANGE_PROPERTY = "mozilla.ai-change"
+
+# Keys of an AI change request kept in the transactions table. The free-text
+# `summary` and `details` can hold a diff, so they are left out.
+AI_CHANGE_REQUEST_KEYS = ("kind", "changeDiffID", "baseDiffID", "confidence")
+
+
+def parse_ai_change(properties: str | bytes | None) -> dict:
+    """Return the AI change stored in a revision's `properties` JSON, or `{}`."""
+    if not properties:
+        return {}
+    try:
+        parsed = json.loads(properties)
+    except (TypeError, json.JSONDecodeError):
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    ai_change = parsed.get(AI_CHANGE_PROPERTY)
+    return ai_change if isinstance(ai_change, dict) else {}
+
+
+def ai_change_status(ai_change: dict, active_diff_phid: str | bytes | None) -> str:
+    """Return the status of an AI change, matching Phabricator's `getStatus()`.
+
+    A change is `lapsed` when the revision has a newer diff than the one holding
+    the change, since normal review covers the update.
+    """
+    if not ai_change:
+        return "none"
+
+    if isinstance(active_diff_phid, bytes):
+        active_diff_phid = active_diff_phid.decode("utf-8")
+    if active_diff_phid != ai_change.get("changeDiffPHID"):
+        return "lapsed"
+
+    if ai_change.get("approverPHID"):
+        return "approved"
+
+    return "pending"
+
+
+def transform_ai_change_dict(
+    ai_change: dict,
+    active_diff_phid: str | bytes | None,
+    requester_username: str | None,
+    approver_username: str | None,
+    approver_email: str | None,
+) -> dict:
+    """Build the AI change columns of a revision row.
+
+    User lookups happen in the caller; this helper only assembles the columns.
+    """
+    return {
+        "ai_change_status": ai_change_status(ai_change, active_diff_phid),
+        "ai_change_kind": ai_change.get("kind"),
+        "ai_change_confidence": ai_change.get("confidence"),
+        "ai_change_diff_id": ai_change.get("changeDiffID"),
+        "ai_change_base_diff_id": ai_change.get("baseDiffID"),
+        "ai_change_requester_username": requester_username,
+        "ai_change_date_requested": ai_change.get("requestEpoch"),
+        "ai_change_approver_username": approver_username,
+        "ai_change_approver_email": approver_email,
+        "ai_change_date_approved": ai_change.get("approvalEpoch"),
+    }
+
+
+def compact_ai_change_request_value(value: str | None) -> str:
+    """Return an AI change request transaction value with only `AI_CHANGE_REQUEST_KEYS`.
+
+    Returns `""` when the value is missing or isn't a JSON object.
+    """
+    if not value:
+        return ""
+    try:
+        request = json.loads(value)
+    except (TypeError, json.JSONDecodeError):
+        return ""
+    if not isinstance(request, dict):
+        return ""
+    return json.dumps({key: request.get(key) for key in AI_CHANGE_REQUEST_KEYS})
+
+
+def compact_ai_change_request_row(
+    row: dict, old_value: str | None, new_value: str | None
+) -> dict:
+    """Return a transaction row with its AI change request values compacted.
+
+    Phabricator records `null` as the old value of a request today, so `old_value`
+    is only replaced when it holds a request, in case that ever changes.
+    """
+    compacted_old_value = compact_ai_change_request_value(old_value)
+    return {
+        **row,
+        "old_value": compacted_old_value or row["old_value"],
+        "new_value": compact_ai_change_request_value(new_value),
+    }
