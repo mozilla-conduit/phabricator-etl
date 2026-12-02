@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session
 
 from phabricator_etl.transforms import (
     PhabricatorEdgeConstant,
-    compact_ai_change_request_value,
+    compact_ai_change_request_row,
     decode_name_transaction_value,
     is_membership_edge_transaction,
     latest_approved_date,
@@ -541,8 +541,8 @@ def get_transactions(revision: Any, sessions: Sessions) -> list[dict]:
         # An AI change request's free-text fields can hold a diff, so keep
         # only its structured keys.
         if transaction.transactionType == "mozilla.ai-change.request":
-            transaction_obj["new_value"] = compact_ai_change_request_value(
-                transaction.newValue
+            transaction_obj = compact_ai_change_request_row(
+                transaction_obj, transaction.oldValue, transaction.newValue
             )
 
         # Reviewer-change transactions store a JSON PHID->status map rather

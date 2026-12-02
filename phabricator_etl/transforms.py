@@ -349,3 +349,19 @@ def compact_ai_change_request_value(value: str | None) -> str:
     if not isinstance(request, dict):
         return ""
     return json.dumps({key: request.get(key) for key in AI_CHANGE_REQUEST_KEYS})
+
+
+def compact_ai_change_request_row(
+    row: dict, old_value: str | None, new_value: str | None
+) -> dict:
+    """Return a transaction row with its AI change request values compacted.
+
+    Phabricator records `null` as the old value of a request today, so `old_value`
+    is only replaced when it holds a request, in case that ever changes.
+    """
+    compacted_old_value = compact_ai_change_request_value(old_value)
+    return {
+        **row,
+        "old_value": compacted_old_value or row["old_value"],
+        "new_value": compact_ai_change_request_value(new_value),
+    }

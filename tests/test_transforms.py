@@ -12,6 +12,7 @@ import pytest
 from phabricator_etl.transforms import (
     PhabricatorEdgeConstant,
     ai_change_status,
+    compact_ai_change_request_row,
     compact_ai_change_request_value,
     convert_value_to_string,
     decode_name_transaction_value,
@@ -723,3 +724,39 @@ def test_compact_ai_change_request_value_invalid_returns_empty(value):
     assert compact_ai_change_request_value(value) == "", (
         '`compact_ai_change_request_value` should return `""` for a non-object value.'
     )
+
+
+def test_compact_ai_change_request_row_keeps_null_old_value():
+    row = {"transaction_id": 1, "old_value": "null", "new_value": "raw"}
+    new_value = json.dumps({"kind": "merge-conflict", "details": "diff --git"})
+
+    result = compact_ai_change_request_row(row, "null", new_value)
+
+    assert result["old_value"] == "null", (
+        "A `null` old value should be left as-is, matching other transactions."
+    )
+    assert "details" not in result["new_value"], (
+        "The new value should be compacted to its structured keys."
+    )
+    assert result["transaction_id"] == 1, "Other row fields should be kept."
+
+
+def test_compact_ai_change_request_row_compacts_previous_request():
+    previous_request = json.dumps(
+        {
+            "kind": "merge-conflict",
+            "changeDiffID": 100,
+            "summary": "Kept both changes.",
+            "details": "diff --git a/file b/file",
+        }
+    )
+    row = {"old_value": previous_request, "new_value": previous_request}
+
+    result = compact_ai_change_request_row(row, previous_request, previous_request)
+
+    assert json.loads(result["old_value"]) == {
+        "kind": "merge-conflict",
+        "changeDiffID": 100,
+        "baseDiffID": None,
+        "confidence": None,
+    }, "An old value holding a previous request should be compacted too."
