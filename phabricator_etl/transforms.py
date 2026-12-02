@@ -13,8 +13,9 @@ unit-testable. Functions that actually query the database live in
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from enum import IntEnum
-from typing import Any, Iterable, Optional
+from typing import Any
 
 
 class PhabricatorEdgeConstant(IntEnum):
@@ -58,9 +59,9 @@ def transform_changeset_dict(
 def transform_comment_dict(
     comment: Any,
     revision_id: int,
-    diff_id: Optional[int],
-    author_email: Optional[str],
-    author_username: Optional[str],
+    diff_id: int | None,
+    author_email: str | None,
+    author_username: str | None,
 ) -> dict:
     """Build the output dict for a single comment row.
 
@@ -90,8 +91,8 @@ def transform_comment_dict(
 def transform_transaction_dict(
     transaction: Any,
     revision_id: int,
-    author_email: Optional[str],
-    author_username: Optional[str],
+    author_email: str | None,
+    author_username: str | None,
 ) -> dict:
     """Build the output dict for a single transaction row."""
     return {
@@ -118,12 +119,10 @@ def should_include_diff(diff: Any) -> bool:
     """
     if diff.creationMethod == "commit":
         return False
-    if diff.authorPHID.startswith(b"PHID-RIDT-"):
-        return False
-    return True
+    return not diff.authorPHID.startswith(b"PHID-RIDT-")
 
 
-def latest_landed_date(diffs: Iterable[Any]) -> Optional[int]:
+def latest_landed_date(diffs: Iterable[Any]) -> int | None:
     """Return the latest `dateCreated` among diffs created via `"commit"`.
 
     Returns `None` when no commit diffs are present.
@@ -137,11 +136,11 @@ def latest_landed_date(diffs: Iterable[Any]) -> Optional[int]:
 def transform_review_dict(
     review: Any,
     revision_id: int,
-    reviewer_username: Optional[str],
-    reviewer_email: Optional[str],
+    reviewer_username: str | None,
+    reviewer_email: str | None,
     is_group: bool,
-    last_action_diff_id: Optional[int],
-    last_comment_diff_id: Optional[int],
+    last_action_diff_id: int | None,
+    last_comment_diff_id: int | None,
 ) -> dict:
     """Build the output dict for a single review row."""
     return {
@@ -158,7 +157,7 @@ def transform_review_dict(
     }
 
 
-def latest_approved_date(reviews: Iterable[Any]) -> Optional[int]:
+def latest_approved_date(reviews: Iterable[Any]) -> int | None:
     """Return the latest `dateModified` among reviews with status `"accepted"`.
 
     Returns `None` when no accepted reviews are present.
@@ -169,7 +168,7 @@ def latest_approved_date(reviews: Iterable[Any]) -> Optional[int]:
     return max(accepted_dates) if accepted_dates else None
 
 
-def parse_repository_details(target_repo: Optional[Any]) -> dict:
+def parse_repository_details(target_repo: Any | None) -> dict:
     """Return the parsed `details` JSON for a repository, or `{}`.
 
     Returns an empty dict when the repository is missing or has no
@@ -180,7 +179,7 @@ def parse_repository_details(target_repo: Optional[Any]) -> dict:
     return json.loads(target_repo.details)
 
 
-def is_membership_edge_transaction(metadata: Optional[str]) -> bool:
+def is_membership_edge_transaction(metadata: str | None) -> bool:
     """Return `True` for a `core:edge` transaction that changes membership.
 
     Project `core:edge` transactions span every edge kind; the affected kind
@@ -204,7 +203,7 @@ def is_membership_edge_transaction(metadata: Optional[str]) -> bool:
     return edge_type_int == PhabricatorEdgeConstant.PROJECT_HAS_MEMBER.value
 
 
-def parse_edge_member_phids(value: Optional[str]) -> set[str]:
+def parse_edge_member_phids(value: str | None) -> set[str]:
     """Return the set of member PHIDs in a `core:edge` value snapshot.
 
     Phabricator stores edge snapshots as a JSON object keyed by destination
@@ -221,13 +220,13 @@ def parse_edge_member_phids(value: Optional[str]) -> set[str]:
         return set()
 
     if isinstance(parsed, dict):
-        return {k for k in parsed.keys() if isinstance(k, str)}
+        return {key for key in parsed if isinstance(key, str)}
     if isinstance(parsed, list):
         return {phid for phid in parsed if isinstance(phid, str)}
     return set()
 
 
-def decode_name_transaction_value(value: Optional[str]) -> list[str]:
+def decode_name_transaction_value(value: str | None) -> list[str]:
     """Decode a `project:name` transaction value into a list of strings.
 
     Returns `[]` for `None`, an empty string, JSON `null`, or a non-string
@@ -244,10 +243,10 @@ def decode_name_transaction_value(value: Optional[str]) -> list[str]:
 
 def transform_project_transaction_dict(
     transaction: Any,
-    project_id: Optional[int],
-    project_name: Optional[str],
-    author_email: Optional[str],
-    author_username: Optional[str],
+    project_id: int | None,
+    project_name: str | None,
+    author_email: str | None,
+    author_username: str | None,
     old_value: list[str],
     new_value: list[str],
 ) -> dict:

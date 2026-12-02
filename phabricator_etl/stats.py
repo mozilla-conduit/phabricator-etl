@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from typing import Any, Optional
+from typing import Any
 
 import sqlalchemy
 from google.api_core.exceptions import Conflict
@@ -75,6 +75,8 @@ logging.basicConfig(
     format="[%(asctime)s] - {%(filename)s:%(lineno)d} %(levelname)s - %(message)s",
     stream=sys.stdout,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -200,8 +202,8 @@ class Sessions:
     repo: Session
     diff: Session
     db: Db
-    user_name_cache: dict[bytes, Optional[str]] = field(default_factory=dict)
-    project_name_cache: dict[bytes, Optional[str]] = field(default_factory=dict)
+    user_name_cache: dict[bytes, str | None] = field(default_factory=dict)
+    project_name_cache: dict[bytes, str | None] = field(default_factory=dict)
 
     @classmethod
     def from_config(cls, config: Config) -> Sessions:
@@ -216,7 +218,7 @@ class Sessions:
         )
 
 
-def get_last_review_id(revision_phid: str, sessions: Sessions) -> Optional[int]:
+def get_last_review_id(revision_phid: str, sessions: Sessions) -> int | None:
     last_review = (
         sessions.diff.query(sessions.db.diff.Reviewer)
         .filter_by(revisionPHID=revision_phid)
@@ -226,7 +228,7 @@ def get_last_review_id(revision_phid: str, sessions: Sessions) -> Optional[int]:
     return last_review.id if last_review else None
 
 
-def get_target_repository(repository_phid: str, sessions: Sessions) -> Optional[Any]:
+def get_target_repository(repository_phid: str, sessions: Sessions) -> Any | None:
     """Return the repository model object for a revision's target repository."""
     return (
         sessions.repo.query(sessions.db.repo.Repository)
@@ -235,9 +237,7 @@ def get_target_repository(repository_phid: str, sessions: Sessions) -> Optional[
     )
 
 
-def get_target_repository_uri(
-    repository_phid: str, sessions: Sessions
-) -> Optional[str]:
+def get_target_repository_uri(repository_phid: str, sessions: Sessions) -> str | None:
     """Return the URI for a revision's target repository."""
     repository_uri = (
         sessions.repo.query(sessions.db.repo.RepositoryURI)
@@ -247,7 +247,7 @@ def get_target_repository_uri(
     return repository_uri.uri if repository_uri else None
 
 
-def diff_phid_to_id(diff_phid: Optional[str], sessions: Sessions) -> Optional[int]:
+def diff_phid_to_id(diff_phid: str | None, sessions: Sessions) -> int | None:
     if diff_phid is None:
         return None
 
@@ -261,8 +261,8 @@ def diff_phid_to_id(diff_phid: Optional[str], sessions: Sessions) -> Optional[in
 
 
 def get_diff_id_for_changeset(
-    changeset_id: Optional[int], sessions: Sessions
-) -> Optional[int]:
+    changeset_id: int | None, sessions: Sessions
+) -> int | None:
     if changeset_id is None:
         return None
 
@@ -273,7 +273,7 @@ def get_diff_id_for_changeset(
     return changeset.diffID
 
 
-def get_bug_id(revision: Any, sessions: Sessions, bug_id_query: Any) -> Optional[int]:
+def get_bug_id(revision: Any, sessions: Sessions, bug_id_query: Any) -> int | None:
     bug_id_query_result = bug_id_query.filter(
         sessions.db.diff.CustomFieldStorage.objectPHID == revision.phid
     ).one_or_none()
@@ -309,7 +309,7 @@ def get_revision_projects(
 
 def get_stack_size(
     revision: Any,
-    bug_id: Optional[int],
+    bug_id: int | None,
     all_revisions: Any,
     bug_id_query: Any,
     sessions: Sessions,
@@ -357,7 +357,7 @@ def get_stack_size(
     return len(stack)
 
 
-def get_user_name(author_phid: bytes, sessions: Sessions) -> Optional[str]:
+def get_user_name(author_phid: bytes, sessions: Sessions) -> str | None:
     if author_phid not in sessions.user_name_cache:
         try:
             user = (
@@ -371,7 +371,7 @@ def get_user_name(author_phid: bytes, sessions: Sessions) -> Optional[str]:
     return sessions.user_name_cache[author_phid]
 
 
-def get_project_name(project_phid: bytes, sessions: Sessions) -> Optional[str]:
+def get_project_name(project_phid: bytes, sessions: Sessions) -> str | None:
     if project_phid not in sessions.project_name_cache:
         try:
             project = (
@@ -385,7 +385,7 @@ def get_project_name(project_phid: bytes, sessions: Sessions) -> Optional[str]:
     return sessions.project_name_cache[project_phid]
 
 
-def get_user_email(author_phid: bytes, sessions: Sessions) -> Optional[str]:
+def get_user_email(author_phid: bytes, sessions: Sessions) -> str | None:
     try:
         user_email = (
             sessions.users.query(sessions.db.user.UserEmail)
@@ -400,7 +400,7 @@ def get_user_email(author_phid: bytes, sessions: Sessions) -> Optional[str]:
 def get_review_requests(
     revision: Any,
     sessions: Sessions,
-) -> tuple[list[dict], Optional[int]]:
+) -> tuple[list[dict], int | None]:
     reviews = list(
         sessions.diff.query(sessions.db.diff.Reviewer).filter_by(
             revisionPHID=revision.phid
@@ -439,7 +439,7 @@ def get_review_requests(
 def get_diffs_changesets(
     revision: Any,
     sessions: Sessions,
-) -> tuple[list[dict], list[dict], Optional[int]]:
+) -> tuple[list[dict], list[dict], int | None]:
     all_diffs = list(
         sessions.diff.query(sessions.db.diff.Differential).filter_by(
             revisionID=revision.id
@@ -556,7 +556,7 @@ def get_review_groups(sessions: Sessions) -> list[dict]:
         ~sessions.db.project.Project.name.startswith("bmo-")
     )
 
-    logging.info(f"Found {projects.count()} review groups for processing.")
+    logger.info(f"Found {projects.count()} review groups for processing.")
 
     for project in projects:
         edge_query_result = (
@@ -591,7 +591,7 @@ def get_review_groups(sessions: Sessions) -> list[dict]:
     return groups
 
 
-def get_project(project_phid: str, sessions: Sessions) -> Optional[Any]:
+def get_project(project_phid: str, sessions: Sessions) -> Any | None:
     """Return the project model object for a project PHID."""
     return (
         sessions.projects.query(sessions.db.project.Project)
@@ -680,9 +680,9 @@ def get_project_transactions(sessions: Sessions) -> list[dict]:
 
 def get_revision(
     revision: Any,
-    bug_id: Optional[int],
-    date_approved: Optional[int],
-    date_landed: Optional[int],
+    bug_id: int | None,
+    date_approved: int | None,
+    date_landed: int | None,
     sessions: Sessions,
     all_revisions: Any,
     bug_id_query: Any,
@@ -741,12 +741,12 @@ def convert_json_to_string(value: Any, sessions: Sessions) -> str:
                 if phid.startswith("PHID-PROJ-")
                 else get_user_name(phid.encode("utf-8"), sessions)
             )
-            for phid in phid_map.keys()
+            for phid in phid_map
         ]
         return ", ".join(name for name in names if name is not None)
 
     if phid_map:
-        logging.warning(
+        logger.warning(
             "Unexpected non-dict reviewers value (%s): %r",
             type(phid_map).__name__,
             value,
@@ -756,7 +756,7 @@ def convert_json_to_string(value: Any, sessions: Sessions) -> str:
 
 def get_last_run_timestamp(
     bq_client: bigquery.Client, config: Config
-) -> Optional[datetime]:
+) -> datetime | None:
     """Return the most recent `date_modified` from the revisions table."""
     most_recent_run_sql = (
         f"SELECT MAX(date_modified) as last_run FROM `{config.bq_revisions_table_id}`"
@@ -766,7 +766,7 @@ def get_last_run_timestamp(
     rows = list(parent_job.result())
 
     if len(rows) != 1:
-        logging.error("Only one row should be returned by timestamp query.")
+        logger.error("Only one row should be returned by timestamp query.")
         sys.exit(1)
 
     return rows[0].last_run
@@ -817,7 +817,7 @@ def create_staging_tables(
                 exists_ok=False,
             )
         except Conflict:
-            logging.info(f"Staging table {staging_id} already exists, reusing it.")
+            logger.info(f"Staging table {staging_id} already exists, reusing it.")
             return bq_client.get_table(staging_id)
 
     return {
@@ -846,7 +846,7 @@ def get_time_queries(
     ]
 
     if full:
-        logging.info("Full mode enabled, processing all revisions from the beginning.")
+        logger.info("Full mode enabled, processing all revisions from the beginning.")
         return queries
 
     last_run_datetime = get_last_run_timestamp(bq_client, config)
@@ -855,7 +855,7 @@ def get_time_queries(
         last_run_datetime = last_run_datetime.replace(tzinfo=timezone.utc)
         last_run_timestamp = last_run_datetime.timestamp()
 
-        logging.info(
+        logger.info(
             f"Using {last_run_datetime} as the last run date ({last_run_timestamp})."
         )
 
@@ -868,7 +868,7 @@ def get_time_queries(
             ]
         )
     else:
-        logging.info("No last run found, starting from the beginning.")
+        logger.info("No last run found, starting from the beginning.")
 
     return queries
 
@@ -899,7 +899,7 @@ def merge_into_bigquery(
     staging_table_id: str,
     id_column: str,
     bq_tables: dict[str, bigquery.Table],
-    updated_at_column: Optional[str] = None,
+    updated_at_column: str | None = None,
 ):
     """Upsert rows from a staging table into its target table via `MERGE`.
 
@@ -907,7 +907,7 @@ def merge_into_bigquery(
     `updated_at_column` is given the row with the largest value wins,
     otherwise an arbitrary row is kept.
     """
-    logging.info(
+    logger.info(
         f"Merging staging table {staging_table_id} into target table `{table_id}`."
     )
     target_table = bq_tables[table_id]
@@ -936,7 +936,7 @@ def merge_into_bigquery(
     merge_job = bq_client.query(merge_query)
     merge_job.result()
 
-    logging.info(f"Merged staging table for {table_id}.")
+    logger.info(f"Merged staging table for {table_id}.")
 
 
 def truncate_staging_table(bq_client: bigquery.Client, table_id: str):
@@ -948,7 +948,7 @@ def truncate_staging_table(bq_client: bigquery.Client, table_id: str):
 
     truncate_job = bq_client.query(f"TRUNCATE TABLE `{table_id}`")
     truncate_job.result()
-    logging.info(f"Truncated staging table `{table_id}`.")
+    logger.info(f"Truncated staging table `{table_id}`.")
 
 
 def truncate_staging_tables(
@@ -956,14 +956,14 @@ def truncate_staging_tables(
     staging_tables: dict[str, bigquery.Table],
 ):
     """Truncate every staging table."""
-    for target_table_id in staging_tables:
-        truncate_staging_table(bq_client, sql_table_id(staging_tables[target_table_id]))
+    for staging_table in staging_tables.values():
+        truncate_staging_table(bq_client, sql_table_id(staging_table))
 
 
 def delete_staging_table(bq_client: bigquery.Client, table_id: str):
     """Delete the BigQuery table with the given ID."""
     bq_client.delete_table(table_id)
-    logging.info(f"Deleted table {table_id}.")
+    logger.info(f"Deleted table {table_id}.")
 
 
 def merge_staging_tables(
@@ -1004,14 +1004,14 @@ def submit_to_bigquery(
     for chunk in chunked(rows, 500):
         errors = bq_client.insert_rows_json(sql_table_id(table), chunk)
         if errors:
-            logging.error(
+            logger.error(
                 "Encountered errors while inserting rows to "
                 f"{sql_table_id(table)}: {errors}."
             )
             sys.exit(1)
 
 
-def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse command-line arguments."""
     parser = argparse.ArgumentParser(
         description="Phabricator ETL: extract revision data and load into BigQuery."
@@ -1035,7 +1035,7 @@ def process_revision(
     config: Config,
 ):
     """Gather data for one revision and submit it to BigQuery staging tables."""
-    logging.info(f"Processing revision D{revision.id}.")
+    logger.info(f"Processing revision D{revision.id}.")
 
     phab_querying_start = time.perf_counter()
 
@@ -1064,9 +1064,7 @@ def process_revision(
     transactions = get_transactions(revision, sessions)
 
     phab_gathering_time = round(time.perf_counter() - phab_querying_start, ndigits=2)
-    logging.info(
-        f"Gathered relevant info for D{revision.id} in {phab_gathering_time}s."
-    )
+    logger.info(f"Gathered relevant info for D{revision.id} in {phab_gathering_time}s.")
 
     if config.debug:
         pprint.pprint(revision_json)
@@ -1085,7 +1083,7 @@ def process_revision(
         submit_to_bigquery(bq_client, staging_tables[target_table_id], data)
 
     bigquery_insert_time = round(time.perf_counter() - bigquery_insert_start, ndigits=2)
-    logging.info(
+    logger.info(
         f"Submitted revision D{revision.id} in BigQuery staging "
         f"in {bigquery_insert_time}s."
     )
@@ -1096,7 +1094,7 @@ def process():
 
     now = datetime.now()
 
-    logging.info(f"Starting Phab-ETL with timestamp {now}.")
+    logger.info(f"Starting Phab-ETL with timestamp {now}.")
 
     config = get_config()
     sessions = Sessions.from_config(config)
@@ -1130,19 +1128,19 @@ def process():
     )
 
     project_transactions = get_project_transactions(sessions)
-    logging.info(f"Found {len(project_transactions)} project transactions.")
+    logger.info(f"Found {len(project_transactions)} project transactions.")
     submit_to_bigquery(
         bq_client,
         staging_tables[config.bq_project_transactions_table_id],
         project_transactions,
     )
 
-    logging.info(f"Found {updated_revisions.count()} revisions for processing.")
+    logger.info(f"Found {updated_revisions.count()} revisions for processing.")
 
     for (year, month), revisions in itertools.groupby(
         updated_revisions, key=revision_year_month
     ):
-        logging.info(f"Processing revisions for {year}-{month:02d}.")
+        logger.info(f"Processing revisions for {year}-{month:02d}.")
 
         for revision in revisions:
             process_revision(
@@ -1156,12 +1154,12 @@ def process():
                 config,
             )
 
-        logging.info(f"Finished processing {year}-{month:02d}, merging staging tables.")
+        logger.info(f"Finished processing {year}-{month:02d}, merging staging tables.")
         merge_staging_tables(bq_client, staging_tables, target_tables, config)
         truncate_staging_tables(bq_client, staging_tables)
 
-    for target_table_id in staging_tables:
-        delete_staging_table(bq_client, sql_table_id(staging_tables[target_table_id]))
+    for staging_table in staging_tables.values():
+        delete_staging_table(bq_client, sql_table_id(staging_table))
 
 
 if __name__ == "__main__":
