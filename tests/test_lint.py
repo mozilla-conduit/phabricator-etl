@@ -11,6 +11,7 @@ def test_ruff_check():
         ["ruff", "check", "."],
         capture_output=True,
         text=True,
+        check=False,
     )
     assert result.returncode == 0, (
         f"`ruff check .` failed with:\n{result.stdout}\n{result.stderr}"
@@ -23,6 +24,7 @@ def test_ruff_format():
         ["ruff", "format", "--check", "."],
         capture_output=True,
         text=True,
+        check=False,
     )
     assert result.returncode == 0, (
         f"`ruff format --check .` failed with:\n{result.stdout}\n{result.stderr}"

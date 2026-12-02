@@ -11,17 +11,17 @@ import pytest
 
 from phabricator_etl.transforms import (
     PhabricatorEdgeConstant,
+    convert_value_to_string,
     decode_name_transaction_value,
     is_membership_edge_transaction,
-    parse_edge_member_phids,
-    transform_project_transaction_dict,
-    convert_value_to_string,
     latest_approved_date,
     latest_landed_date,
+    parse_edge_member_phids,
     parse_repository_details,
     should_include_diff,
     transform_changeset_dict,
     transform_comment_dict,
+    transform_project_transaction_dict,
     transform_review_dict,
     transform_transaction_dict,
 )
@@ -207,7 +207,7 @@ def test_transform_changeset_dict_decodes_non_ascii_filename():
         id=1,
         addLines=0,
         delLines=0,
-        filename="café.py".encode("utf-8"),
+        filename="café.py".encode(),
     )
 
     result = transform_changeset_dict(changeset, revision_id=1, diff_id=1)

@@ -21,6 +21,6 @@ build-backend = "setuptools.build_meta"
 
 [dependency-groups]
 dev = [
-    "ruff>=0.5.5",
+    "ruff>=0.17.6",
     "pytest>=8.0",
 ]
